@@ -41,6 +41,9 @@
 
 #include <minix/syslib.h>
 
+static struct proc *run_q_head = NULL;
+
+
 /* Scheduling and message passing functions */
 static void idle(void);
 /**
@@ -118,44 +121,26 @@ static message m_notify_buff = { 0, NOTIFY_MESSAGE };
 
 void proc_init(void)
 {
-	struct proc * rp;
-	struct priv *sp;
-	int i;
+    struct proc *rp;
+    struct priv *sp;
+    int i;
 
-	/* Clear the process table. Announce each slot as empty and set up
-	 * mappings for proc_addr() and proc_nr() macros. Do the same for the
-	 * table with privilege structures for the system processes. 
-	 */
-	for (rp = BEG_PROC_ADDR, i = -NR_TASKS; rp < END_PROC_ADDR; ++rp, ++i) {
-		rp->p_rts_flags = RTS_SLOT_FREE;/* initialize free slot */
-		rp->p_magic = PMAGIC;
-		rp->p_nr = i;			/* proc number from ptr */
-		rp->p_endpoint = _ENDPOINT(0, rp->p_nr); /* generation no. 0 */
-		rp->p_scheduler = NULL;		/* no user space scheduler */
-		rp->p_priority = 0;		/* no priority */
-		rp->p_quantum_size_ms = 0;	/* no quantum size */
+    /* Initialize the process table */
+    for (rp = BEG_PROC_ADDR, i = -NR_TASKS; rp < END_PROC_ADDR; ++rp, ++i) {
+        rp->p_rts_flags = RTS_SLOT_FREE;
+        rp->p_magic     = PMAGIC;
+        rp->p_nr        = i;
+        rp->p_endpoint  = _ENDPOINT(0, rp->p_nr);
+        rp->p_scheduler = NULL;
+        rp->p_priority  = 0;
+        rp->p_quantum_size_ms = 0;
+        rp->p_remaining_time  = 0;      /* SRTN: remaining CPU time */
+    }
 
-		/* arch-specific initialization */
-		arch_proc_reset(rp);
-	}
-	for (sp = BEG_PRIV_ADDR, i = 0; sp < END_PRIV_ADDR; ++sp, ++i) {
-		sp->s_proc_nr = NONE;		/* initialize as free */
-		sp->s_id = (sys_id_t) i;	/* priv structure index */
-		ppriv_addr[i] = sp;		/* priv ptr from number */
-		sp->s_sig_mgr = NONE;		/* clear signal managers */
-		sp->s_bak_sig_mgr = NONE;
-	}
-
-	idle_priv.s_flags = IDL_F;
-	/* initialize IDLE structures for every CPU */
-	for (i = 0; i < CONFIG_MAX_CPUS; i++) {
-		struct proc * ip = get_cpu_var_ptr(i, idle_proc);
-		ip->p_endpoint = IDLE;
-		ip->p_priv = &idle_priv;
-		/* must not let idle ever get scheduled */
-		ip->p_rts_flags |= RTS_PROC_STOP;
-		set_idle_name(ip->p_name, i);
-	}
+    /* Initialize the idle processes */
+    for (sp = BEG_PRIV_ADDR, i = 0; sp < END_PRIV_ADDR; ++sp, ++i) {
+        sp->s_proc_nr = NONE;
+    }
 }
 
 static void switch_address_space_idle(void)
@@ -1592,72 +1577,16 @@ asyn_error:
 /*===========================================================================*
  *				enqueue					     * 
  *===========================================================================*/
-void enqueue(
-  register struct proc *rp	/* this process is now runnable */
-)
+void enqueue(struct proc *rp)
 {
-/* Add 'rp' to one of the queues of runnable processes.  This function is 
- * responsible for inserting a process into one of the scheduling queues. 
- * The mechanism is implemented here.   The actual scheduling policy is
- * defined in sched() and pick_proc().
- *
- * This function can be used x-cpu as it always uses the queues of the cpu the
- * process is assigned to.
- */
-  int q = rp->p_priority;	 		/* scheduling queue to use */
-  struct proc **rdy_head, **rdy_tail;
-  
-  assert(proc_is_runnable(rp));
-
-  assert(q >= 0);
-
-  rdy_head = get_cpu_var(rp->p_cpu, run_q_head);
-  rdy_tail = get_cpu_var(rp->p_cpu, run_q_tail);
-
-  /* Now add the process to the queue. */
-  if (!rdy_head[q]) {		/* add to empty queue */
-      rdy_head[q] = rdy_tail[q] = rp; 		/* create a new queue */
-      rp->p_nextready = NULL;		/* mark new end */
-  } 
-  else {					/* add to tail of queue */
-      rdy_tail[q]->p_nextready = rp;		/* chain tail of queue */	
-      rdy_tail[q] = rp;				/* set new queue tail */
-      rp->p_nextready = NULL;		/* mark new end */
-  }
-
-  if (cpuid == rp->p_cpu) {
-	  /*
-	   * enqueueing a process with a higher priority than the current one,
-	   * it gets preempted. The current process must be preemptible. Testing
-	   * the priority also makes sure that a process does not preempt itself
-	   */
-	  struct proc * p;
-	  p = get_cpulocal_var(proc_ptr);
-	  assert(p);
-	  if((p->p_priority > rp->p_priority) &&
-			  (priv(p)->s_flags & PREEMPTIBLE))
-		  RTS_SET(p, RTS_PREEMPTED); /* calls dequeue() */
-  }
-#ifdef CONFIG_SMP
-  /*
-   * if the process was enqueued on a different cpu and the cpu is idle, i.e.
-   * the time is off, we need to wake up that cpu and let it schedule this new
-   * process
-   */
-  else if (get_cpu_var(rp->p_cpu, cpu_is_idle)) {
-	  smp_schedule(rp->p_cpu);
-  }
-#endif
-
-  /* Make note of when this process was added to queue */
-  read_tsc_64(&(get_cpulocal_var(proc_ptr)->p_accounting.enter_queue));
-
-
-#if DEBUG_SANITYCHECKS
-  assert(runqueues_ok_local());
-#endif
+    /* SRTN: insert process into run_q_head ordered by remaining_time */
+    struct proc **pp = &run_q_head;
+    while (*pp && (*pp)->p_remaining_time <= rp->p_remaining_time) {
+        pp = &(*pp)->p_next;
+    }
+    rp->p_next    = *pp;
+    *pp           = rp;
 }
-
 /*===========================================================================*
  *				enqueue_head				     *
  *===========================================================================*/
@@ -1713,103 +1642,26 @@ static void enqueue_head(struct proc *rp)
 /*===========================================================================*
  *				dequeue					     * 
  *===========================================================================*/
-void dequeue(struct proc *rp)
-/* this process is no longer runnable */
+struct proc *dequeue(struct proc *rp)
 {
-/* A process must be removed from the scheduling queues, for example, because
- * it has blocked.  If the currently active process is removed, a new process
- * is picked to run by calling pick_proc().
- *
- * This function can operate x-cpu as it always removes the process from the
- * queue of the cpu the process is currently assigned to.
- */
-  int q = rp->p_priority;		/* queue to use */
-  struct proc **xpp;			/* iterate over queue */
-  struct proc *prev_xp;
-  u64_t tsc, tsc_delta;
-
-  struct proc **rdy_tail;
-
-  assert(proc_ptr_ok(rp));
-  assert(!proc_is_runnable(rp));
-
-  /* Side-effect for kernel: check if the task's stack still is ok? */
-  assert (!iskernelp(rp) || *priv(rp)->s_stack_guard == STACK_GUARD);
-
-  rdy_tail = get_cpu_var(rp->p_cpu, run_q_tail);
-
-  /* Now make sure that the process is not in its ready queue. Remove the 
-   * process if it is found. A process can be made unready even if it is not 
-   * running by being sent a signal that kills it.
-   */
-  prev_xp = NULL;				
-  for (xpp = get_cpu_var_ptr(rp->p_cpu, run_q_head[q]); *xpp;
-		  xpp = &(*xpp)->p_nextready) {
-      if (*xpp == rp) {				/* found process to remove */
-          *xpp = (*xpp)->p_nextready;		/* replace with next chain */
-          if (rp == rdy_tail[q]) {		/* queue tail removed */
-              rdy_tail[q] = prev_xp;		/* set new tail */
-	  }
-
-          break;
-      }
-      prev_xp = *xpp;				/* save previous in chain */
-  }
-
-	
-  /* Process accounting for scheduling */
-  rp->p_accounting.dequeues++;
-
-  /* this is not all that accurate on virtual machines, especially with
-     IO bound processes that only spend a short amount of time in the queue
-     at a time. */
-  if (rp->p_accounting.enter_queue) {
-	read_tsc_64(&tsc);
-	tsc_delta = tsc - rp->p_accounting.enter_queue;
-	rp->p_accounting.time_in_queue = rp->p_accounting.time_in_queue +
-		tsc_delta;
-	rp->p_accounting.enter_queue = 0;
-  }
-
-  /* For ps(1), remember when the process was last dequeued. */
-  rp->p_dequeued = get_monotonic();
-
-#if DEBUG_SANITYCHECKS
-  assert(runqueues_ok_local());
-#endif
+    struct proc **pp = &run_q_head;
+    while (*pp) {
+        if (*pp == rp) {
+            *pp = rp->p_next;
+            rp->p_next = NULL;
+            return rp;
+        }
+        pp = &(*pp)->p_next;
+    }
+    return NULL;
 }
-
 /*===========================================================================*
  *				pick_proc				     * 
  *===========================================================================*/
-static struct proc * pick_proc(void)
+struct proc *pick_proc(void)
 {
-/* Decide who to run now.  A new process is selected and returned.
- * When a billable process is selected, record it in 'bill_ptr', so that the 
- * clock task can tell who to bill for system time.
- *
- * This function always uses the run queues of the local cpu!
- */
-  register struct proc *rp;			/* process to run */
-  struct proc **rdy_head;
-  int q;				/* iterate over queues */
-
-  /* Check each of the scheduling queues for ready processes. The number of
-   * queues is defined in proc.h, and priorities are set in the task table.
-   * If there are no processes ready to run, return NULL.
-   */
-  rdy_head = get_cpulocal_var(run_q_head);
-  for (q=0; q < NR_SCHED_QUEUES; q++) {	
-	if(!(rp = rdy_head[q])) {
-		TRACE(VF_PICKPROC, printf("cpu %d queue %d empty\n", cpuid, q););
-		continue;
-	}
-	assert(proc_is_runnable(rp));
-	if (priv(rp)->s_flags & BILLABLE)	 	
-		get_cpulocal_var(bill_ptr) = rp; /* bill for system time */
-	return rp;
-  }
-  return NULL;
+    /* SRTN: always pick head of run_q_head (shortest remaining time) */
+    return run_q_head;
 }
 
 /*===========================================================================*
