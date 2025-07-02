@@ -61,7 +61,6 @@ static int try_async(struct proc *caller_ptr);
 static int try_one(endpoint_t receive_e, struct proc *src_ptr,
 	struct proc *dst_ptr);
 static struct proc * pick_proc(void);
-static void enqueue_head(struct proc *rp);
 
 /* all idles share the same idle_priv structure */
 static struct priv idle_priv;
@@ -413,13 +412,6 @@ check_misc_flags:
 		if (!proc_is_runnable(p))
 			goto not_runnable_pick_new;
 	}
-	/*
-	 * check the quantum left before it runs again. We must do it only here
-	 * as we are sure that a possible out-of-quantum message to the
-	 * scheduler will not collide with the regular ipc
-	 */
-	if (!p->p_cpu_time_left)
-		proc_no_time(p);
 	/*
 	 * After handling the misc flags the selected process might not be
 	 * runnable anymore. We have to checkit and schedule another one

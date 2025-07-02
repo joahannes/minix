@@ -208,7 +208,7 @@ struct proc {
 		const int rts = (rp)->p_rts_flags;			\
 		(rp)->p_rts_flags |= (f);				\
 		if(rts_f_is_runnable(rts) && !proc_is_runnable(rp)) {	\
-			dequeue(rp);					\
+			fifo_dequeue(rp);					\
 		}							\
 	} while(0)
 
@@ -219,14 +219,14 @@ struct proc {
 		rts = (rp)->p_rts_flags;				\
 		(rp)->p_rts_flags &= ~(f);				\
 		if(!rts_f_is_runnable(rts) && proc_is_runnable(rp)) {	\
-			enqueue(rp);					\
+			fifo_enqueue(rp);					\
 		}							\
 	} while(0)
 
 /* Set flags to this value. */
 #define RTS_SETFLAGS(rp, f)					\
 	do {								\
-		if(proc_is_runnable(rp) && (f)) { dequeue(rp); }		\
+		if(proc_is_runnable(rp) && (f)) { fifo_dequeue(rp); }		\
 		(rp)->p_rts_flags = (f);				\
 	} while(0)
 
