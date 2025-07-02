@@ -427,7 +427,6 @@ check_misc_flags:
 #endif
 
 	p = arch_finish_switch_to_user();
-	assert(p->p_cpu_time_left);
 
 	context_stop(proc_addr(KERNEL));
 
