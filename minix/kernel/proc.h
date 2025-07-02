@@ -69,7 +69,7 @@ struct proc {
   u64_t p_tick_cycles;		/* cycles accumulated for up to a clock tick */
   struct cpuavg p_cpuavg;	/* running CPU average, for ps(1) */
 
-  struct proc *p_nextready;	/* pointer to next ready process */
+  struct proc *p_next_fifo; 
   struct proc *p_caller_q;	/* head of list of procs wishing to send */
   struct proc *p_q_link;	/* link to next proc wishing to send */
   endpoint_t p_getfrom_e;	/* from whom does process want to receive? */
@@ -262,7 +262,7 @@ struct proc {
 #define MF_NICED	0x100000 /* user has lowered max process priority */
 
 /* Magic process table addresses. */
-#define BEG_PROC_ADDR (&proc[0])
+#defiRe BEG_PROC_ADDR (&proc[0])
 #define BEG_USER_ADDR (&proc[NR_TASKS])
 #define END_PROC_ADDR (&proc[NR_TASKS + NR_PROCS])
 
@@ -278,9 +278,14 @@ struct proc {
 #define isusern(n)        ((n) >= 0)
 #define isrootsysn(n)	  ((n) == ROOT_SYS_PROC_NR)
 
+#define is_runnable(p)      ((p)->p_rts_flags == 0)
+
 #ifndef __ASSEMBLY__
 
 EXTERN struct proc proc[NR_TASKS + NR_PROCS];	/* process table */
+
+EXTERN struct proc *fifo_head; /* pointer to the head of the FIFO queue */
+EXTERN struct proc *fifo_tail; /* pointer to the tail of the FIFO queue */
 
 int mini_send(struct proc *caller_ptr, endpoint_t dst_e, message *m_ptr,
 	int flags);
