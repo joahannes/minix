@@ -21,6 +21,7 @@
  */
 
 EXTERN struct schedproc {
+        u64_t remaining_time;
 	endpoint_t endpoint;	/* process endpoint id */
 	endpoint_t parent;	/* parent endpoint id */
 	unsigned flags;		/* flag bits */
@@ -33,6 +34,8 @@ EXTERN struct schedproc {
 	bitchunk_t cpu_mask[BITMAP_CHUNKS(CONFIG_MAX_CPUS)]; /* what CPUs is the
 								process allowed
 								to run on */
+
+	struct schedproc *next; /* Ponteiro para o próximo na fila SRTN */
 } schedproc[NR_PROCS];
 
 /* Flag values */
