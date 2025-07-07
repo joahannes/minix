@@ -1784,30 +1784,30 @@ void dequeue(struct proc *rp)
  *===========================================================================*/
 static struct proc * pick_proc(void)
 {
-/* Decide who to run now.  A new process is selected and returned.
- * When a billable process is selected, record it in 'bill_ptr', so that the 
- * clock task can tell who to bill for system time.
- *
- * This function always uses the run queues of the local cpu!
- */
-  register struct proc *rp;			/* process to run */
-  struct proc **rdy_head;
-  int q;				/* iterate over queues */
+/* Seleciona o próximo processo a ser executado. O processo escolhido é retornado.
+ * Se um processo faturável for selecionado, seu ponteiro é armazenado em 'bill_ptr'
+ * para que a rotina do clock possa atribuir o custo do tempo de sistema.
+ *
+ * Esta função opera exclusivamente sobre as filas de execução da CPU local.
+ */
+  register struct proc *proc_candidato;	/* ponteiro para o processo a ser executado */
+  struct proc **ponteiros_filas_prontos;
+  int indice_fila;				/* iterador para varrer as filas */
 
-  /* Check each of the scheduling queues for ready processes. The number of
-   * queues is defined in proc.h, and priorities are set in the task table.
-   * If there are no processes ready to run, return NULL.
-   */
-  rdy_head = get_cpulocal_var(run_q_head);
-  for (q=0; q < NR_SCHED_QUEUES; q++) {	
-	if(!(rp = rdy_head[q])) {
-		TRACE(VF_PICKPROC, printf("cpu %d queue %d empty\n", cpuid, q););
+  /* Itera sobre cada fila de escalonamento em busca de um processo pronto.
+   * A quantidade de filas é definida em proc.h e as prioridades na tabela de tarefas.
+   * Retorna NULL se nenhum processo estiver pronto para execução.
+   */
+  ponteiros_filas_prontos = get_cpulocal_var(run_q_head);
+  for (indice_fila = 0; indice_fila < NR_SCHED_QUEUES; indice_fila++) {	
+	if(!(proc_candidato = ponteiros_filas_prontos[indice_fila])) {
+		TRACE(VF_PICKPROC, printf("cpu %d queue %d empty\n", cpuid, indice_fila););
 		continue;
 	}
-	assert(proc_is_runnable(rp));
-	if (priv(rp)->s_flags & BILLABLE)	 	
-		get_cpulocal_var(bill_ptr) = rp; /* bill for system time */
-	return rp;
+	assert(proc_is_runnable(proc_candidato));
+	if (priv(proc_candidato)->s_flags & BILLABLE)	 	
+		get_cpulocal_var(bill_ptr) = proc_candidato; /* aponta para o processo a ser faturado */
+	return proc_candidato;
   }
   return NULL;
 }
